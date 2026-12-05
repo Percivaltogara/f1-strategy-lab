@@ -72,3 +72,51 @@ def make_race(total_laps: int = 53, seed: int = 7, base_lap: float = 82.0,
     df["Position"] = df.groupby("LapNumber")["RaceTimeS"].rank(method="first").astype(int)
     meta = {"year": "", "event": "Demo Grand Prix (synthetic data)", "total_laps": total_laps, "source": "synthetic"}
     return df.sort_values(["Driver", "LapNumber"]).reset_index(drop=True), meta
+
+
+PRACTICE_FUEL = 0.08  # s/lap a long run gets faster from fuel burn and track evolution
+
+
+def make_practice(seed: int = 5, base_lap: float = 82.0, hard_runs: int = 6) -> pd.DataFrame:
+    """Synthetic practice sessions (FP1 and FP2) in the standard frame plus a ``Session`` column.
+
+    Each driver does short runs (out-lap, push lap, cool-down lap) and one long
+    run per session. Long-run laps follow ``TRUE_OFFSET + TRUE_DEG x tyre age``
+    and get ``PRACTICE_FUEL`` faster per lap, so a long-run slope is
+    ``TRUE_DEG - PRACTICE_FUEL``. Only ``hard_runs`` long runs are on the hard.
+    """
+    rng = np.random.default_rng(seed)
+    rows, long_run = [], 0
+    for session in ("Practice 1", "Practice 2"):
+        for i, drv in enumerate(DRIVERS):
+            pace = base_lap + i * 0.08 + rng.normal(0, 0.05)
+            lap, stint, t_ses = 0, 0, 0.0
+            fuel = rng.uniform(0.8, 2.0)  # unknown fuel load: a constant per run
+
+            def add(t, comp, life, pin=False, pout=False):
+                nonlocal lap, t_ses
+                lap += 1
+                t_ses += t
+                rows.append({"Driver": drv, "Team": f"Team {i // 2 + 1}", "LapNumber": lap, "LapTimeS": t,
+                             "RaceTimeS": t_ses, "Stint": stint, "Compound": comp, "TyreLife": life,
+                             "Position": np.nan, "IsPitInLap": pin, "IsPitOutLap": pout,
+                             "TrackStatus": "1", "Session": session})
+
+            for _ in range(2):  # short runs on softs: out-lap, push lap, cool-down, in-lap
+                stint += 1
+                add(base_lap * 1.3, "SOFT", 1, pout=True)
+                add(pace - 2.5 + rng.normal(0, 0.1), "SOFT", 2)
+                add(base_lap * 1.45, "SOFT", 3)
+                add(base_lap * 1.3, "SOFT", 4, pin=True)
+            comp = "HARD" if long_run < hard_runs else ("MEDIUM" if i % 2 else "SOFT")
+            long_run += 1
+            stint += 1
+            age0 = int(rng.integers(1, 4))
+            add(base_lap * 1.3, comp, age0, pout=True)
+            for j in range(int(rng.integers(8, 13))):
+                age = age0 + 1 + j
+                t = (pace + fuel + TRUE_OFFSET[comp] + TRUE_DEG[comp] * age - PRACTICE_FUEL * j
+                     + rng.normal(0, 0.15))
+                add(t, comp, age)
+            add(base_lap * 1.3, comp, age + 1, pin=True)
+    return pd.DataFrame(rows)[COLUMNS + ["Session"]]

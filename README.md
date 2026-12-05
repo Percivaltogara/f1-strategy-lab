@@ -51,6 +51,62 @@ Each run writes `reports/<race>/README.md`, with four charts, the fitted model t
 
 In revenue terms, it's the difference between a pricing model and the market: the model gives the best price on paper, and events and competitor behaviour decide what actually happens.
 
+## Predicting the strategy before the race
+
+```bash
+python -m f1strategy --year 2026 --gp "Abu Dhabi" --pre-race
+```
+
+Before a race there are no race laps to fit, so the prediction needs two other sources:
+
+1. **Season so far.** The median tyre wear and pace of each compound across the season's completed races.
+2. **This weekend's practice.** Teams rehearse the race on Friday with long runs on one set of tyres. The tool finds those runs and measures how fast lap times rise with tyre age. Practice laps also get quicker as fuel burns off and the track rubbers in, so the practice figure is corrected by how far practice and race wear differed at earlier races.
+
+Pit stop cost and race distance come from last year's race at the same circuit.
+
+**Does practice help? I tested it, and it didn't.** `python -m f1strategy.validate --year 2026 --pre-race` predicts each 2026 race before it was run, using only races held earlier ([full table](reports/prerace-validation-2026.md)):
+
+| Pre-race method, 22 races in 2026 | Exact plan (stops and compounds) | Right number of stops |
+|---|---|---|
+| **Season medians (the default)** | **8** | 12 |
+| 50/50 blend of season medians and practice | 5 | 12 |
+| Always one stop, medium then hard | 7 | 11 |
+
+Practice long runs are short and noisy, and they kept making the soft tyre look more durable than it was. So the default uses the season medians, and the report shows practice only as a cross-check. An earlier check had used races from *after* each prediction, which flattered practice; it was the strict "earlier races only" test that showed it didn't help. That is the same discipline as checking a new forecast against the historical booking curve before trusting it.
+
+**Abu Dhabi 2026, predicted on 5 December 2026, the day before the race:** one stop, medium then hard, pitting around lap 26, with any lap from 21 to 37 within 2 s. Practice agrees, with the soft at 0.041 against a season median of 0.049 s/lap and the medium at 0.067 against 0.064. There were too few hard-tyre long runs to check that compound ([report](reports/2026-abu-dhabi-grand-prix-prerace/README.md)).
+
+![Pre-race wear chart](docs/img/prerace_wear.png)
+
+## Predicting qualifying, sector by sector
+
+```bash
+python -m f1strategy --year 2026 --gp "Abu Dhabi" --quali
+```
+
+For each of the three timed sectors, the estimator predicts every driver's gap to the fastest car from two sources:
+
+1. **Practice push laps.** Each driver's best valid sector times on soft tyres this weekend (plus sprint qualifying on sprint weekends).
+2. **This season's qualifying, in sectors with a similar layout.** Every sector on the calendar gets a profile: its share of straights and of low-, medium- and high-speed corners, taken from curated circuit sections and one lap of telemetry. Abu Dhabi's first sector (83% straight) is closest to Austria's first sector, for example. A driver's history is their qualifying gap in earlier sectors, weighted towards similar layouts and recent races.
+
+The two are blended 50/50, sector by sector, and summed into a predicted lap.
+
+**Back-test, 21 dry qualifying sessions in 2026,** each predicted from its own practice and earlier rounds only ([full table](reports/quali-validation-2026.md)):
+
+| Method | Poles right | Avg. position error | Rank correlation | Q3 drivers right (of 10) |
+|---|---|---|---|---|
+| Practice only | 4 | 2.45 | 0.84 | 8.6 |
+| History, similar sectors | 5 | 2.23 | 0.88 | 8.7 |
+| History, all sectors equally | 5 | 2.20 | 0.88 | 8.7 |
+| **Blend: practice + similar sectors (default)** | **7** | **2.08** | 0.88 | **8.9** |
+| Blend: practice + all sectors | 6 | 2.07 | 0.88 | 8.9 |
+
+Blending practice with history clearly beats either alone. Matching sectors by layout, though, did **not** measurably beat weighting every sector equally: one extra pole in 21 is noise. I kept it as the default because it shows *where* each driver is expected to gain or lose time, not because it predicts better.
+
+**Abu Dhabi 2026, predicted on 5 December 2026 before qualifying:** Norris on pole, 0.04 s ahead of Verstappen, with Russell third and the top seven covered by 0.17 s. Practice favours McLaren (Norris fastest in practice) while this season's history favours Mercedes (Russell and Antonelli first and second). The predicted fastest sectors are Russell in sector 1, Antonelli in sector 2 and Norris in sector 3 ([report](reports/2026-abu-dhabi-grand-prix-quali/README.md)).
+
+![Predicted qualifying chart](docs/img/quali.png)
+
 ## What it does
 
 | Question | Method | Output |
@@ -59,6 +115,8 @@ In revenue terms, it's the difference between a pricing model and the market: th
 | What does a pit stop cost? | In-lap + out-lap minus two typical laps, green-flag stops only | Median pit-lane loss (s) |
 | Did the undercut work? | Every stop made from within 3.5 s of the car ahead, scored once both cars have stopped | Time gained or lost per battle |
 | What was the optimal plan? | Enumerates every legal one-stop and two-stop plan using the fitted model | Best compound mix, pit laps and the cost of getting it wrong |
+| What's the best plan **before** the race? | Season-median tyre model from earlier races, with teams' Friday race-simulation runs as a cross-check, back-tested against what teams raced | A predicted plan and pit window, before a single race lap is run |
+| Who will be fastest in qualifying? | Practice push laps blended with this season's qualifying pace in sectors of similar layout, back-tested on 2026 | Predicted order, gap per sector, and which tracks each sector resembles |
 | How sure are we? | Every wear rate gets a **margin of error** (standard error). Tyres are only used if it is tight, under ±0.015 s/lap, and with enough laps. The plan is then re-checked with wear at 60% to 150% of the measured rate | Whether the call survives model error |
 
 ## Charts (Monza 2025)
@@ -85,6 +143,7 @@ In revenue terms, it's the difference between a pricing model and the market: th
 | Same-lap comparison removes fuel and track effects | Comparing against the comp set on the same stay date removes seasonality and events |
 | Undercut: act before your competitor does | Moving rate before the competitive set does |
 | Margin of error on each wear rate | Not trusting a forecast built on a handful of bookings |
+| Testing whether Friday practice improves on the season average (it didn't) | Testing whether this week's booking pickup improves on the historical booking curve before relying on it |
 
 The skills carry straight over: cleaning noisy operational data, fitting a model you can explain, optimising a decision, and being honest about what the data can't tell you.
 
@@ -92,7 +151,7 @@ The skills carry straight over: cleaning noisy operational data, fitting a model
 
 - **TracingInsights (default, free, no login).** Per-lap timing published as open JSON at [github.com/TracingInsights](https://github.com/TracingInsights) under the Apache-2.0 licence, derived from the official F1 timing feed. Files are cached in `.ti-cache/` after the first download.
 - **FastF1 (optional).** `--source fastf1`. Since 2026, Formula 1's timing archive requires an F1TV account, which needs FastF1 3.9+ (Python 3.10+) and a login.
-- **Synthetic demo.** `--demo` generates a race with known tyre parameters, used by the tests to check the model recovers the truth.
+- **Synthetic demo.** `--demo` generates a race with known tyre parameters, used by the tests to check the model recovers the truth. `synthetic.make_practice` does the same for practice sessions.
 
 ## Project structure
 
@@ -105,7 +164,9 @@ f1strategy/
   simulate.py         one- and two-stop optimiser, sensitivity analysis
   plots.py            README-ready charts
   report.py           end-to-end report builder
-  validate.py         back-test the model against what teams actually ran
+  practice.py         pre-race prediction: practice long runs, calibration, blend
+  quali.py            qualifying estimator: push laps, sector layout profiles, similar-sector history
+  validate.py         back-test the model (and pre-race predictions) against what teams ran
   synthetic.py        synthetic race with known ground truth (tests and demo)
 reports/              generated race reports
 tests/                pytest suite, runs offline
@@ -120,6 +181,14 @@ tests/                pytest suite, runs offline
 - The optimiser prices stops at their green-flag cost and ignores **safety cars** and **track position**, the two reasons behind the Spain and Hungary misses above.
 - A negative measured wear rate means wear was too small to detect; the optimiser treats it as zero.
 - Laps under safety car, VSC or yellow flags, plus lap 1, in- and out-laps, and laps slower than 107% of a driver's median, are excluded from the tyre model.
+- **Pre-race predictions** use season medians of tyre wear by default, because they beat a blend with practice in the 2026 back-test. The rule that ignores negative practice wear was added after that back-test first ran, so the blend's score is not fully out of sample.
+- Practice long runs are race-simulation runs of 6+ laps within 2.5% of the stint median. A compound needs 20 laps over 3 runs for a practice figure.
+- A practice slope is not race wear: fuel burn, track rubbering in and engine modes all change lap times during a run. It is corrected by one number, the median gap between race wear and practice slope over earlier races. That single correction is the same for every track and compound.
+- Pre-race pace gaps between compounds are **season medians**, not measured at the track, because teams' practice fuel loads are unknown. Compound names (soft, medium, hard) map to different Pirelli compounds at each track, so season medians mix them.
+- Pre-race pit stop cost and race distance come from **last year's race at the same circuit** (matched by circuit, so renamed events still match). A new venue uses a 22 s default and needs `--laps`.
+- The **qualifying estimator** uses each driver's best valid sector times on soft tyres. Teams run different fuel loads and engine modes in practice, so practice gaps can understate or overstate true pace.
+- Sector layout profiles rely on TracingInsights' curated circuit sections; Las Vegas, Madrid and (in this data) Bahrain have none, so their sectors count only when every sector is weighted equally. History settings are fixed rather than tuned: similarity to the power 4, a six-race half-life, and sector gaps capped at 3% (a bigger gap is an incident, not pace). The 50/50 default was chosen after seeing the back-test.
+- Drivers with little qualifying history this season use their team's history. The estimator predicts the qualifying result, not the starting grid: grid penalties and slipstreaming in qualifying are not modelled.
 - The undercut test uses a 3.5 s gap threshold, so battles just outside it are not scored. The Monza McLaren exchange began at 3.7 s and is described above rather than in the automatic table.
 
 ## Running the tests

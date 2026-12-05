@@ -5,7 +5,9 @@ F1TV login. TracingInsights publishes the same per-lap timing data as free JSON
 files on GitHub (https://github.com/TracingInsights, Apache-2.0 licence), one
 repository per season, so no account is needed.
 
-Files are downloaded once and cached under ``.ti-cache/``.
+Each session is one file (``session_laptimes.json``, every driver's laps); the
+older per-driver files are used as a fallback. Files are downloaded once and
+cached under ``.ti-cache/``.
 """
 
 from __future__ import annotations
@@ -30,7 +32,7 @@ ALIASES = {
     "china": "Chinese Grand Prix", "shanghai": "Chinese Grand Prix",
     "miami": "Miami Grand Prix", "imola": "Emilia Romagna Grand Prix",
     "monaco": "Monaco Grand Prix", "canada": "Canadian Grand Prix", "montreal": "Canadian Grand Prix",
-    "spain": "Spanish Grand Prix", "barcelona": "Spanish Grand Prix",
+    "spain": "Spanish Grand Prix", "barcelona": "Spanish Grand Prix", "madrid": "Spanish Grand Prix",
     "austria": "Austrian Grand Prix", "spielberg": "Austrian Grand Prix",
     "britain": "British Grand Prix", "silverstone": "British Grand Prix",
     "belgium": "Belgian Grand Prix", "spa": "Belgian Grand Prix",
@@ -52,8 +54,10 @@ FALLBACK_DRIVERS = [
 ]
 
 
-def event_name(gp: str) -> str:
+def event_name(gp: str, year: int | None = None) -> str:
     key = gp.strip().lower()
+    if year is not None and year >= 2026 and key in ("barcelona", "catalunya"):
+        return "Barcelona Grand Prix"  # from 2026 the Spanish Grand Prix is in Madrid
     return ALIASES.get(key, gp.strip())
 
 
@@ -64,34 +68,96 @@ def _get(url: str):
     return r
 
 
-def _drivers(year: int, event: str) -> list[str]:
-    r = _get(API.format(year=year, path=quote(f"{event}/Race")))
+def _drivers(year: int, event: str, session: str = "Race") -> list[str]:
+    r = _get(API.format(year=year, path=quote(f"{event}/{session}")))
     if r.status_code == 200:
         return sorted(item["name"] for item in r.json() if item.get("type") == "dir")
     return FALLBACK_DRIVERS
 
 
-def load_race_ti(year: int, gp: str, cache_dir: str | Path = ".ti-cache") -> tuple[pd.DataFrame, dict]:
-    event = event_name(gp)
-    cache = Path(cache_dir) / str(year) / event
-    cache.mkdir(parents=True, exist_ok=True)
+def _session_file(year: int, event: str, session: str, name: str, cache_dir) -> dict | None:
+    """One session-level JSON file, from the cache or downloaded. None if not published."""
+    f = Path(cache_dir) / str(year) / event / session / name
+    if not f.exists():
+        r = _get(RAW.format(year=year, path=quote(f"{event}/{session}/{name}")))
+        if r.status_code != 200:
+            return None
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(r.text)
+    return json.loads(f.read_text())
 
+
+def load_session_ti(year: int, gp: str, session: str = "Race",
+                    cache_dir: str | Path = ".ti-cache") -> pd.DataFrame:
+    """Lap table for one session ("Race", "Sprint", "Practice 1", "Practice 2", "Practice 3").
+
+    Returns an empty frame if the session was not published (e.g. no FP2 on a sprint weekend).
+    """
+    event = event_name(gp, year)
+    d = _session_file(year, event, session, "session_laptimes.json", cache_dir)
+    if d is not None:
+        return normalize_ti_laps(d).sort_values(["Driver", "LapNumber"]).reset_index(drop=True)
+
+    # Fallback for races only: one file per driver (needs the GitHub listing API, limited to
+    # 60 calls an hour). Other sessions always have a session file when they were published,
+    # so a missing one means the session did not happen (e.g. no FP2 on a sprint weekend).
+    if session != "Race":
+        return pd.DataFrame(columns=COLUMNS)
+    cache = Path(cache_dir) / str(year) / event / session
     frames = []
-    for drv in _drivers(year, event):
+    for drv in _drivers(year, event, session):
         f = cache / f"{drv}.json"
         if not f.exists():
-            r = _get(RAW.format(year=year, path=quote(f"{event}/Race/{drv}/laptimes.json")))
+            r = _get(RAW.format(year=year, path=quote(f"{event}/{session}/{drv}/laptimes.json")))
             if r.status_code != 200:
                 continue
+            cache.mkdir(parents=True, exist_ok=True)
             f.write_text(r.text)
         frames.append(normalize_ti_laps(json.loads(f.read_text())))
-
     if not frames:
+        return pd.DataFrame(columns=COLUMNS)
+    return pd.concat(frames, ignore_index=True).sort_values(["Driver", "LapNumber"]).reset_index(drop=True)
+
+
+def session_info(year: int, gp: str, session: str = "Race", cache_dir: str | Path = ".ti-cache") -> dict | None:
+    """Session metadata (round number, scheduled laps, start time). None if not published."""
+    return _session_file(year, event_name(gp, year), session, "session_info.json", cache_dir)
+
+
+def season_events(year: int, cache_dir: str | Path = ".ti-cache") -> list[str]:
+    """Grand Prix folder names for a season (one GitHub API call, cached)."""
+    f = Path(cache_dir) / str(year) / "events.json"
+    if not f.exists():
+        r = _get(API.format(year=year, path=""))
+        if r.status_code != 200:
+            return sorted(set(ALIASES.values()))
+        names = sorted(i["name"] for i in r.json() if i.get("type") == "dir" and i["name"].endswith("Grand Prix"))
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps(names))
+    return json.loads(f.read_text())
+
+
+def event_round(year: int, gp: str, cache_dir: str | Path = ".ti-cache") -> int | None:
+    """Round number in the season. The race file is read first: practice files are
+    occasionally wrong (2026 Miami FP1 says round 6, the race says round 4)."""
+    for session in ("Race", "Practice 1", "Sprint Qualifying"):
+        info = session_info(year, gp, session, cache_dir)
+        if info:
+            try:
+                return int(info["session_info"]["Meeting"]["Number"])
+            except (KeyError, TypeError, ValueError):
+                return None
+    return None
+
+
+def load_race_ti(year: int, gp: str, cache_dir: str | Path = ".ti-cache") -> tuple[pd.DataFrame, dict]:
+    event = event_name(gp, year)
+    laps = load_session_ti(year, gp, "Race", cache_dir)
+    if laps.empty:
         raise SystemExit(
             f"No race data found for '{event}' {year}. Check the name matches a folder at "
             f"https://github.com/TracingInsights/{year} (e.g. 'Italian Grand Prix' or 'Monza')."
         )
-    laps = pd.concat(frames, ignore_index=True).sort_values(["Driver", "LapNumber"]).reset_index(drop=True)
     meta = {"year": year, "event": event, "total_laps": int(laps["LapNumber"].max()),
             "source": "TracingInsights (F1 timing data)"}
     return laps, meta

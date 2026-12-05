@@ -153,3 +153,79 @@ def pit_window_chart(plans: pd.DataFrame, meta: dict, path: Path) -> Path:
     fig.savefig(path, facecolor="white")
     plt.close(fig)
     return path
+
+
+def prerace_wear_chart(table: pd.DataFrame, meta: dict, path: Path, weight: float = 0.0) -> Path:
+    """Per compound: practice estimate (with 95% interval), season median, and the wear used."""
+    t = table[table["predicted_wear"].notna()].reset_index(drop=True)
+    fig, ax = plt.subplots(figsize=(10, 1.1 * len(t) + 2.2), dpi=150)
+    for i, r in t.iterrows():
+        c = COMPOUND_COLORS[r["compound"]]
+        if np.isfinite(r["practice_wear"]):
+            ax.errorbar(r["practice_wear"], i, xerr=1.96 * r["practice_se"], fmt="o", ms=8, mfc="white",
+                        mec=c, mew=2, ecolor=c, elinewidth=2, capsize=0, zorder=3)
+        else:
+            why = r["source"].split("(")[-1].rstrip(")")
+            ax.annotate(f"no practice figure: {why}", (r["predicted_wear"], i), xytext=(12, 0),
+                        textcoords="offset points", va="center", fontsize=8.5, color=MUTED)
+        if weight > 0:  # with season medians only, the diamond would sit under the filled dot
+            ax.scatter(r["season_wear"], i, marker="D", s=60, color=MUTED, edgecolor="white", linewidth=2, zorder=3)
+        ax.scatter(r["predicted_wear"], i, s=150, color=c, edgecolor="white", linewidth=2, zorder=4)
+        ax.annotate(f"{r['predicted_wear']:.3f} s/lap", (r["predicted_wear"], i), xytext=(0, 11),
+                    textcoords="offset points", ha="center", fontsize=9, color=INK, fontweight="bold")
+    ax.set_yticks(range(len(t)), [f"{c.title()}\n{n} long runs" for c, n in zip(t["compound"], t["long_runs"])],
+                  fontsize=9.5)
+    ax.invert_yaxis()
+    ax.set_ylim(len(t) - 0.4, -0.7)
+    ax.axvline(0, color=MUTED, linewidth=1)
+    ax.set_xlabel("Tyre wear: seconds lost per lap of tyre age", color=MUTED, fontsize=9)
+    _style(ax, f"Predicted tyre wear before the race: {title(meta)}",
+           "Filled: season median from earlier races, used for the plan. "
+           "Hollow: calibrated practice long runs (line = 95% range)." if weight == 0 else
+           f"Filled: blend used ({weight:.0%} practice). Hollow: practice. Diamond: season median.")
+    ax.grid(axis="y", visible=False)
+    ax.grid(axis="x", color=GRID, linewidth=0.8)
+    handles = [plt.Line2D([], [], marker="o", ls="", ms=8, mfc="white", mec=INK, mew=2,
+                          label="Practice (calibrated)" + (", cross-check" if weight == 0 else ""))]
+    if weight > 0:
+        handles.append(plt.Line2D([], [], marker="D", ls="", ms=7, color=MUTED, label="Season median"))
+    handles.append(plt.Line2D([], [], marker="o", ls="", ms=11, color=INK,
+                              label="Season median, used for the plan" if weight == 0 else "Blend used for the plan"))
+    ax.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, -0.16), ncol=3, frameon=False, fontsize=9)
+    fig.tight_layout()
+    fig.savefig(path, facecolor="white")
+    plt.close(fig)
+    return path
+
+
+def quali_chart(pred: pd.DataFrame, meta: dict, path: Path) -> Path:
+    """Predicted gap to the fastest car in each sector, drivers in predicted order."""
+    from matplotlib.colors import LinearSegmentedColormap
+
+    sectors = ["S1", "S2", "S3"]
+    vals = pred[sectors].to_numpy(float)
+    cmap = LinearSegmentedColormap.from_list("gap", ["#EAF2FB", "#1F6FB2", "#0B2E59"])  # one hue, light = fast
+    fig, ax = plt.subplots(figsize=(8.5, 0.3 * len(pred) + 1.9), dpi=150)
+    ax.imshow(vals, cmap=cmap, aspect="auto", vmin=0, vmax=max(np.nanmax(vals), 0.5))
+    for i in range(vals.shape[0]):
+        for j in range(3):
+            v = vals[i, j]
+            ax.text(j, i, f"{v:.2f}%", ha="center", va="center", fontsize=7.5,
+                    color="white" if v > 0.55 * np.nanmax(vals) else INK)
+        ax.text(3, i, f"+{pred['GapS'].iloc[i]:.3f}s", ha="center", va="center", fontsize=8, color=INK)
+    ax.set_xticks(range(4), ["Sector 1", "Sector 2", "Sector 3", "Lap gap"], fontsize=9)
+    ax.xaxis.tick_top()
+    ax.set_yticks(range(len(pred)), [f"P{p}  {d}  ({t})" for p, d, t in zip(pred["Pos"], pred.index, pred["Team"])],
+                  fontsize=8)
+    ax.set_xlim(-0.5, 3.5)
+    for s in ax.spines.values():
+        s.set_visible(False)
+    ax.tick_params(length=0, colors=MUTED)
+    fig.text(0.02, 0.985, f"Predicted qualifying: {title(meta)}", fontsize=13, fontweight="bold", color=INK, va="top")
+    fig.text(0.02, 0.985 - 0.32 / fig.get_figheight(),
+             "Predicted gap to the fastest car in each sector (lighter = faster), and predicted lap gap.",
+             fontsize=9, color=MUTED, va="top")
+    fig.tight_layout(rect=(0, 0, 1, 1 - 0.75 / fig.get_figheight()))
+    fig.savefig(path, facecolor="white")
+    plt.close(fig)
+    return path

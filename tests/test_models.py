@@ -186,3 +186,189 @@ def test_wet_race_report_does_not_crash(tmp_path):
     text = (out / "README.md").read_text()
     assert "No strategy model for this race" in text
     assert (out / "strategy.png").exists()
+
+
+# ---------------------------------------------------------------- pre-race prediction
+
+from f1strategy.practice import (  # noqa: E402
+    MIN_RUN_LAPS, Calibration, long_runs, practice_slopes, predict_models, weekend_rows)
+from f1strategy.report import build_prerace_report  # noqa: E402
+from f1strategy.synthetic import PRACTICE_FUEL, make_practice  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def practice():
+    return make_practice(seed=5)
+
+
+def test_long_runs_drop_push_and_cooldown_laps(practice):
+    runs = long_runs(practice)
+    assert not runs["IsPitInLap"].any() and not runs["IsPitOutLap"].any()
+    # Short runs (one push lap) are never long runs: only one long run per driver per session.
+    assert runs["Run"].nunique() == 2 * practice["Driver"].nunique()
+    assert (runs.groupby("Run").size() >= MIN_RUN_LAPS).all()
+    assert runs["LapTimeS"].max() < 90  # cool-down laps (about 119 s) are gone
+
+
+def test_practice_slope_is_wear_minus_fuel(practice):
+    slopes, _ = practice_slopes(practice)
+    for comp in ("SOFT", "MEDIUM", "HARD"):
+        assert slopes[comp].slope_s_per_lap == pytest.approx(TRUE_DEG[comp] - PRACTICE_FUEL, abs=0.02), comp
+
+
+def test_calibration_recovers_practice_fuel_effect(practice, race):
+    laps, _ = race
+    cal = Calibration.from_rows(pd.DataFrame(weekend_rows(practice, laps, "demo")))
+    assert cal.shift == pytest.approx(PRACTICE_FUEL, abs=0.02)
+    assert cal.season_offset["HARD"] == 0.0
+
+
+def test_prediction_blends_practice_and_season(practice):
+    cal = Calibration(shift=PRACTICE_FUEL, season_wear={"SOFT": 0.1, "MEDIUM": 0.05, "HARD": 0.02},
+                      season_offset={"SOFT": -0.6, "MEDIUM": -0.3, "HARD": 0.0})
+    slopes, _ = practice_slopes(practice)
+    models, table, _ = predict_models(practice, cal, weight=0.5)
+    for comp in ("SOFT", "MEDIUM", "HARD"):
+        expected = (slopes[comp].slope_s_per_lap + PRACTICE_FUEL + cal.season_wear[comp]) / 2
+        assert models[comp].deg_s_per_lap == pytest.approx(expected, abs=1e-4)
+        assert models[comp].offset_s == cal.season_offset[comp]
+    default, table, _ = predict_models(practice, cal)  # default: season medians, practice as cross-check
+    assert default["MEDIUM"].deg_s_per_lap == pytest.approx(0.05)
+    assert table.set_index("compound").loc["MEDIUM", "practice_wear"] == pytest.approx(
+        slopes["MEDIUM"].slope_s_per_lap + PRACTICE_FUEL, abs=1e-3)
+
+
+def test_compound_with_few_long_runs_uses_season_median():
+    practice = make_practice(seed=5, hard_runs=2)
+    cal = Calibration(shift=0.0, season_wear={"SOFT": 0.1, "MEDIUM": 0.05, "HARD": 0.02},
+                      season_offset={"SOFT": -0.6, "MEDIUM": -0.3, "HARD": 0.0})
+    models, table, _ = predict_models(practice, cal, weight=0.5)
+    assert models["HARD"].deg_s_per_lap == pytest.approx(0.02)
+    assert table.set_index("compound").loc["HARD", "source"] == "season only (too few long runs)"
+
+
+def test_long_runs_survive_empty_session(practice):
+    empty = pd.DataFrame(columns=practice.columns)  # e.g. no FP2 on a sprint weekend
+    combined = pd.concat([practice, empty], ignore_index=True).astype(object)
+    assert len(long_runs(combined)) == len(long_runs(practice))
+
+
+def test_prerace_report_end_to_end(tmp_path, practice):
+    cal = Calibration(shift=PRACTICE_FUEL, season_wear={"SOFT": 0.09, "MEDIUM": 0.055, "HARD": 0.03},
+                      season_offset={"SOFT": -0.6, "MEDIUM": -0.3, "HARD": 0.0}, races=["a", "b"])
+    meta = {"year": "", "event": "Demo Grand Prix (synthetic data)", "total_laps": 53, "source": "synthetic"}
+    out = build_prerace_report(practice, meta, cal, 22.0, tmp_path)
+    text = (out / "README.md").read_text()
+    assert "Predicted best plan" in text
+    assert (out / "wear.png").exists() and (out / "pit_window.png").exists()
+
+
+def test_negative_practice_wear_falls_back_to_season(practice):
+    # A large negative shift makes every calibrated practice wear negative (tyres "improving").
+    cal = Calibration(shift=-1.0, season_wear={"SOFT": 0.1, "MEDIUM": 0.05, "HARD": 0.02},
+                      season_offset={"SOFT": -0.6, "MEDIUM": -0.3, "HARD": 0.0})
+    models, table, _ = predict_models(practice, cal, weight=0.5)
+    assert models["SOFT"].deg_s_per_lap == pytest.approx(0.1)
+    assert table.set_index("compound").loc["SOFT", "source"] == "season only (practice wear below zero)"
+
+
+# ---------------------------------------------------------------- qualifying estimator
+
+from f1strategy import quali as Q  # noqa: E402
+
+
+def _quali_session(rows):
+    """rows: (driver, team, s1, s2, s3, segment, deleted, in_out) -> raw TracingInsights-style dict."""
+    d = {k: [] for k in ("drv", "team", "lap", "time", "s1", "s2", "s3", "compound", "del", "pin", "pout",
+                         "status", "qs")}
+    for i, (drv, team, s1, s2, s3, seg, deleted, inout) in enumerate(rows):
+        d["drv"].append(drv); d["team"].append(team); d["lap"].append(i + 1)
+        d["time"].append(s1 + s2 + s3); d["s1"].append(s1); d["s2"].append(s2); d["s3"].append(s3)
+        d["compound"].append("SOFT"); d["del"].append(deleted); d["status"].append("1"); d["qs"].append(seg)
+        d["pin"].append(1.0 if inout else "None"); d["pout"].append("None")
+    return Q.normalize_sector_laps(d)
+
+
+def test_sector_profile_splits_bands_at_sector_ends():
+    t = np.linspace(0, 100, 1001)
+    dist = t * 50  # 5,000 m lap at constant speed
+    bands = [("Straight", 0, 20), ("Low", 20, 50), ("High", 50, 100)]
+    prof = Q.sector_profile(t, dist, 20.0, 30.0, bands)
+    assert prof.loc["S1", "Straight"] == pytest.approx(1.0)
+    assert prof.loc["S2", "Low"] == pytest.approx(1.0)
+    assert prof.loc["S3", "High"] == pytest.approx(1.0)
+    assert prof["LengthM"].tolist() == [1000, 1500, 2500]
+
+
+def test_similarity_bounds():
+    a = pd.Series({"Straight": 1.0, "Low": 0.0, "Medium": 0.0, "High": 0.0})
+    b = pd.Series({"Straight": 0.0, "Low": 0.0, "Medium": 0.0, "High": 1.0})
+    assert Q.similarity(a, a) == pytest.approx(1.0)
+    assert Q.similarity(a, b) == pytest.approx(0.0)
+
+
+def test_best_sectors_ignore_deleted_and_in_laps():
+    laps = _quali_session([
+        ("AAA", "T1", 30.0, 30.0, 30.0, "Q1", False, False),
+        ("AAA", "T1", 29.0, 29.0, 29.0, "Q1", True, False),   # deleted for track limits
+        ("BBB", "T2", 30.5, 30.5, 30.5, "Q1", False, False),
+        ("BBB", "T2", 29.5, 29.5, 29.5, "Q1", False, True),   # in-lap
+    ])
+    best = Q.best_sectors(laps)
+    assert best.loc["AAA", "S1"] == 30.0 and best.loc["BBB", "S1"] == 30.5
+    gaps = Q.sector_gaps(best)
+    assert gaps.loc["AAA", "S1"] == 0.0 and gaps.loc["BBB", "S1"] == pytest.approx(30.5 / 30 * 100 - 100)
+
+
+def test_quali_order_ranks_by_segment_reached():
+    laps = _quali_session([
+        ("AAA", "T1", 30.0, 30.0, 30.0, "Q1", False, False),  # fastest lap of the day, but out in Q1
+        ("BBB", "T2", 30.4, 30.4, 30.4, "Q3", False, False),
+        ("CCC", "T3", 30.3, 30.3, 30.3, "Q3", False, False),
+        ("DDD", "T4", 30.1, 30.1, 30.1, "Q2", False, False),
+    ])
+    assert Q.quali_order(laps) == ["CCC", "BBB", "DDD", "AAA"]
+
+
+def _history():
+    """Driver FAST is quick on straights and slow in high-speed sectors; SLOW the opposite."""
+    rows = []
+    straight = {"Straight": 1.0, "Low": 0.0, "Medium": 0.0, "High": 0.0}
+    high = {"Straight": 0.0, "Low": 0.0, "Medium": 0.0, "High": 1.0}
+    for rnd in range(1, 6):
+        for sector, shares, fast_gap, slow_gap in (("S1", straight, 0.0, 1.0), ("S2", high, 1.0, 0.0)):
+            rows.append({"Event": f"E{rnd}", "Round": rnd, "Driver": "FAST", "Team": "T1", "Sector": sector,
+                         "Gap": fast_gap, **shares})
+            rows.append({"Event": f"E{rnd}", "Round": rnd, "Driver": "SLOW", "Team": "T2", "Sector": sector,
+                         "Gap": slow_gap, **shares})
+    return pd.DataFrame(rows)
+
+
+def test_history_weights_similar_sectors():
+    target = pd.DataFrame({"Straight": [1.0, 0.0, 0.5], "Low": [0.0, 0.0, 0.0], "Medium": [0.0, 0.0, 0.0],
+                           "High": [0.0, 1.0, 0.5]}, index=["S1", "S2", "S3"])
+    drivers = pd.Series({"FAST": "T1", "SLOW": "T2", "ROOKIE": "T1"})
+    hist = Q.history_gaps(_history(), target, 6, drivers)
+    assert hist.loc["FAST", "S1"] == pytest.approx(0.0)   # straight sector: FAST's strength
+    assert hist.loc["SLOW", "S2"] == pytest.approx(0.0)   # high-speed sector: SLOW's strength
+    assert hist.loc["FAST", "S3"] == pytest.approx(0.5)   # half and half
+    assert hist.loc["ROOKIE", "S1"] == hist.loc["FAST", "S1"]  # no history: team's history
+    flat = Q.history_gaps(_history(), target, 6, drivers, sharpness=0)
+    assert flat.loc["FAST", "S1"] == pytest.approx(0.5)   # all sectors equal: no layout signal
+
+
+def test_predict_blends_and_orders():
+    prac = pd.DataFrame({"S1": [0.0, 0.4], "S2": [0.2, 0.0], "S3": [0.0, 0.2], "Team": ["T1", "T2"]},
+                        index=["AAA", "BBB"])
+    hist = pd.DataFrame({"S1": [0.2, 0.0], "S2": [0.2, 0.0], "S3": [0.2, 0.0]}, index=["AAA", "BBB"])
+    fastest = pd.Series({"S1": 30.0, "S2": 30.0, "S3": 30.0})
+    pred = Q.predict(prac, hist, fastest, weight=0.5)
+    # AAA: 0.1 + 0.2 + 0.1 = 0.4%; BBB: 0.2 + 0 + 0.1 = 0.3% -> BBB ahead by 0.1% of 30 s
+    assert list(pred.index) == ["BBB", "AAA"]
+    assert pred.loc["AAA", "GapS"] == pytest.approx(0.03)
+    assert (pred[["S1", "S2", "S3"]].min() == 0).all()  # re-based to the fastest predicted car
+
+
+def test_quali_score_perfect_order():
+    s = Q.score(["A", "B", "C", "D"], ["A", "B", "C", "D"])
+    assert s["PoleRight"] and s["MeanPosError"] == 0 and s["RankCorr"] == pytest.approx(1.0)

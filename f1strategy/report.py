@@ -138,3 +138,149 @@ def build_report(laps: pd.DataFrame, meta: dict, out_root: str | Path = "reports
         "undercut": ucs,
     }, indent=2, default=str))
     return out
+
+
+def build_prerace_report(practice: pd.DataFrame, meta: dict, cal, pit_loss: float,
+                         out_root: str | Path = "reports", weight: float | None = None) -> Path:
+    """Strategy prediction made before the race, from practice long runs.
+
+    ``meta`` needs year, event, total_laps and source (plus pit_loss_source for the text);
+    ``cal`` is a ``practice.Calibration``.
+    """
+    import numpy as np
+
+    from .practice import PRACTICE_WEIGHT, predict_models
+
+    out = Path(out_root) / (slug(meta) + "-prerace")
+    out.mkdir(parents=True, exist_ok=True)
+    n = meta["total_laps"]
+    weight = PRACTICE_WEIGHT if weight is None else weight
+    models, table, runs = predict_models(practice, cal, weight)
+    findings = []
+    md = [f"# {plots.title(meta)}: pre-race strategy prediction",
+          f"_Source: {meta['source']}, practice sessions only. Calibrated on {len(cal.races)} earlier races._", ""]
+
+    if not can_plan(models):
+        findings.append("**No prediction:** fewer than two dry compounds have season data to model.")
+        md += ["## Key findings", "", *[f"- {f}" for f in findings], ""]
+        (out / "README.md").write_text("\n".join(md))
+        return out
+
+    plans = enumerate_plans(models, n, pit_loss)
+    top = best_plans(plans)
+    sens = sensitivity(models, n, pit_loss)
+    best = top.iloc[0]
+    plots.prerace_wear_chart(table, meta, out / "wear.png", weight)
+    plots.pit_window_chart(plans, meta, out / "pit_window.png")
+
+    findings.append(
+        f"**Predicted best plan:** {best['Stops']}-stop on {best['Mix'].replace('+', ' + ')}, "
+        f"stints of {best['Stints']} laps (pit on lap {', '.join(map(str, best['PitLaps']))}).")
+    runner = top.iloc[1] if len(top) > 1 else None
+    if runner is not None:
+        findings.append(f"**Next best:** {runner['Stops']}-stop {runner['Plan']}, {runner['DeltaS']:.1f} s slower.")
+    same = plans[(plans["Stops"] == best["Stops"]) & (plans["Mix"] == best["Mix"])]
+    if best["Stops"] == 1:
+        ok = sorted(p[0] for p in same.loc[same["DeltaS"] <= 2.0, "PitLaps"])
+        findings.append(f"**Pit window:** any lap from {ok[0]} to {ok[-1]} costs under 2 s against the best lap.")
+    key = sens["BestStops"].astype(str) + sens["BestMix"]
+    flip = sens[key != key[sens["DegScale"] == 1.0].iloc[0]]
+    if flip.empty:
+        findings.append("**Robustness:** the call holds from 60% to 150% of the predicted wear.")
+    else:
+        f = flip.iloc[0]
+        findings.append(f"**Robustness:** at {f['DegScale']:.0%} of the predicted wear the best plan becomes a "
+                        f"{f['BestStops']}-stop on {f['BestMix']}.")
+    if weight == 0:
+        findings.append(f"**Wear source:** season medians from {len(cal.races)} earlier races. In the back-test "
+                        "these beat a blend with practice, so practice is shown only as a cross-check.")
+        checks = [f"{r.compound.title()} {r.practice_wear:.3f} vs {r.season_wear:.3f}"
+                  for r in table.itertuples() if np.isfinite(r.practice_wear)]
+        if checks:
+            findings.append("**Practice cross-check** (calibrated practice wear vs season median, s/lap): "
+                            + "; ".join(checks) + ".")
+    for r in table[table["source"].str.contains(r"\(")].itertuples():
+        why = r.source.split("(")[-1].rstrip(")")
+        findings.append(f"**{r.compound.title()} not measured in practice** ({why}).")
+    findings.append(f"**Pit stop cost:** {pit_loss:.1f} s ({meta.get('pit_loss_source', 'measured')}).")
+
+    long = (runs.groupby(["Session", "Compound"])["Run"].nunique().unstack(fill_value=0)
+            .reindex(columns=[c for c in ("SOFT", "MEDIUM", "HARD") if c in set(runs["Compound"])]))
+    md += [
+        "## Key findings", "", *[f"- {f}" for f in findings], "",
+        "## Predicted tyre wear", "", "![Predicted wear](wear.png)", "",
+        md_table(table.astype(object).where(table.notna(), "-")), "",
+        f"_practice_wear: the slope of lap time against tyre age in long runs, plus a calibration of "
+        f"{cal.shift:+.3f} s/lap (the median gap between race wear and practice slope over earlier races). "
+        f"predicted_wear: {weight:.0%} practice, {1 - weight:.0%} season median. "
+        "pace_vs_hard_s: season median pace on fresh tyres vs the hard (negative = faster)._", "",
+        "### Long runs found (race simulations of 6+ laps)", "", md_table(long.reset_index()), "",
+        "## Pit window", "", "![Pit window](pit_window.png)", "",
+        md_table(top.assign(DeltaS=top["DeltaS"].round(2))), "",
+        "### What if the tyres wear faster or slower?", "", md_table(sens), "",
+        "## What this does not know", "",
+        "- Grid positions, safety cars and team tactics (covering a rival's stop).",
+        "- Pace gaps between compounds are season medians, not measured at this track.",
+        "- Compound names map to different Pirelli compounds at each track, so season medians mix them.", "",
+    ]
+    (out / "README.md").write_text("\n".join(md))
+    (out / "summary.json").write_text(json.dumps({
+        "meta": meta, "pit_loss_s": round(pit_loss, 2),
+        "calibration": {"shift_s_per_lap": round(cal.shift, 4), "races": cal.races},
+        "models": table.to_dict(orient="records"),
+        "best_plans": top.astype({"PitLaps": str}).to_dict(orient="records"),
+    }, indent=2, default=str))
+    return out
+
+
+def build_quali_report(pred: pd.DataFrame, prac: pd.DataFrame, hist: pd.DataFrame, profile, similar,
+                       meta: dict, out_root: str | Path = "reports") -> Path:
+    """Predicted qualifying order with sector-by-sector detail."""
+    out = Path(out_root) / (slug(meta) + "-quali")
+    out.mkdir(parents=True, exist_ok=True)
+    plots.quali_chart(pred, meta, out / "quali.png")
+    sectors = ["S1", "S2", "S3"]
+
+    def rank(df):
+        lap = df[sectors].sum(axis=1)
+        return lap.rank(method="min").astype("Int64")
+
+    table = pred.assign(**{k: pred[k].round(2) for k in sectors}, GapS=pred["GapS"].round(3),
+                        PracticeRank=rank(prac.reindex(pred.index)) if len(prac) else pd.NA,
+                        HistoryRank=rank(hist.reindex(pred.index)))
+    table = table.reset_index()[["Pos", "Driver", "Team", "GapS", *sectors, "PracticeRank", "HistoryRank"]]
+    table.columns = ["Pos", "Driver", "Team", "Gap (s)", "S1 gap %", "S2 gap %", "S3 gap %",
+                     "Practice rank", "History rank"]
+    fastest = []
+    for k in sectors:
+        top = pred[k].sort_values().head(3)
+        fastest.append({"Sector": k, "Fastest": ", ".join(f"{d} ({v:+.2f}%)" for d, v in top.items())})
+    top3 = ", ".join(f"{d} ({t})" for d, t in zip(pred.index[:3], pred["Team"][:3]))
+    md = [
+        f"# {plots.title(meta)}: predicted qualifying",
+        f"_Source: {meta['source']}. Practice push laps (soft tyres) blended 50/50 with each driver's "
+        f"qualifying pace this season in sectors of similar layout. This predicts the qualifying result, "
+        f"not the grid: penalties are applied later._", "",
+        "## Key findings", "",
+        f"- **Predicted pole:** {pred.index[0]} ({pred['Team'].iloc[0]}), "
+        f"{pred['GapS'].iloc[1]:.3f} s clear of {pred.index[1]}.",
+        f"- **Predicted top three:** {top3}.",
+        *[f"- **{f['Sector']} fastest:** {f['Fastest']}" for f in fastest], "",
+        "![Predicted qualifying](quali.png)", "",
+        "## Predicted order", "", md_table(table.astype(object).where(table.notna(), "-")), "",
+        "_Gaps are to the fastest predicted car in each sector. Practice rank and History rank show where "
+        "each source alone would put the driver._", "",
+    ]
+    if profile is not None:
+        prof = profile.assign(**{c: (profile[c] * 100).round(0).astype(int) for c in
+                                 ["Straight", "Low", "Medium", "High"]}).reset_index()
+        prof.columns = ["Sector", "Length (m)", "Straight %", "Low-speed %", "Medium-speed %", "High-speed %"]
+        md += ["## What each sector is like, and where else it appears", "",
+               md_table(prof), "", md_table(similar), "",
+               "_Similarity compares the share of straight, low-, medium- and high-speed track "
+               "(100% = identical mix)._", ""]
+    else:
+        md += ["_This circuit has no section data, so history uses every sector equally._", ""]
+    (out / "README.md").write_text("\n".join(md))
+    (out / "prediction.json").write_text(pred.reset_index().to_json(orient="records", indent=2))
+    return out
