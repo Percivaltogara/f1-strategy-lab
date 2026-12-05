@@ -98,18 +98,25 @@ def pit_stops(laps: pd.DataFrame) -> pd.DataFrame:
 
 
 def estimate_pit_loss(laps: pd.DataFrame) -> float:
-    """Median time lost to a stop: (in-lap + out-lap) minus two typical laps."""
+    """Median time lost to a stop: (in-lap + out-lap) minus two typical laps.
+
+    "Typical" is the driver's own median over the three green-flag laps before the
+    stop, so the estimate stays fair when conditions change (e.g. a drying track).
+    """
     losses = []
-    clean = representative_laps(laps)
-    typical = clean.groupby("Driver")["LapTimeS"].median()
     for _, stop in pit_stops(laps).iterrows():
         d = laps[laps["Driver"] == stop["Driver"]].set_index("LapNumber")
         lap_in, lap_out = stop["InLap"], stop["InLap"] + 1
-        if lap_in not in d.index or lap_out not in d.index or stop["Driver"] not in typical:
+        if lap_in not in d.index or lap_out not in d.index:
             continue
         if not (d.loc[lap_in, "TrackStatus"] == "1" and d.loc[lap_out, "TrackStatus"] == "1"):
             continue  # stops under SC/VSC are cheap and would bias the estimate
-        loss = d.loc[lap_in, "LapTimeS"] + d.loc[lap_out, "LapTimeS"] - 2 * typical[stop["Driver"]]
+        before = d.loc[max(2, lap_in - 3):lap_in - 1]
+        before = before[(before["TrackStatus"] == "1") & ~before["IsPitInLap"] & ~before["IsPitOutLap"]]
+        if len(before) < 2:
+            continue
+        typical = before["LapTimeS"].median()
+        loss = d.loc[lap_in, "LapTimeS"] + d.loc[lap_out, "LapTimeS"] - 2 * typical
         if np.isfinite(loss) and 5 < loss < 60:
             losses.append(loss)
     return float(np.median(losses)) if losses else float("nan")

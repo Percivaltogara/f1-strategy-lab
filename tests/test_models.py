@@ -172,3 +172,17 @@ def test_tracinginsights_normalize():
     assert df["IsPitOutLap"].tolist() == [False, False, True]
     assert np.isnan(df.loc[2, "LapTimeS"])
     assert event_name("Monza") == "Italian Grand Prix"
+
+
+def test_wet_race_report_does_not_crash(tmp_path):
+    """Mostly-wet race: too little dry running to model, report must still build."""
+    laps, meta = make_race(seed=2)
+    laps = laps.copy()
+    wet = laps["LapNumber"] <= 40
+    laps.loc[wet, "Compound"] = "INTERMEDIATE"
+    models = fit_degradation(representative_laps(laps))
+    assert not any(m.usable for m in models.values())
+    out = build_report(laps, meta, tmp_path)
+    text = (out / "README.md").read_text()
+    assert "No strategy model for this race" in text
+    assert (out / "strategy.png").exists()

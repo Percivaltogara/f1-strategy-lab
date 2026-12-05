@@ -5,29 +5,34 @@
     "total_laps": 53,
     "source": "TracingInsights (F1 timing data)"
   },
-  "pit_loss_s": 24.56,
+  "pit_loss_s": 24.61,
+  "modelled": true,
+  "wet_share": 0.0,
   "models": [
     {
       "compound": "SOFT",
-      "deg_s_per_lap": 0.0622,
-      "offset_s": -0.345,
-      "n_laps": 19,
+      "deg_s_per_lap": NaN,
+      "deg_se": NaN,
+      "offset_s": NaN,
+      "n_laps": 20,
       "n_stints": 3,
-      "usable": "no (too little data)"
+      "usable": "no: too little running (under 60 laps / 4 stints)"
     },
     {
       "compound": "MEDIUM",
-      "deg_s_per_lap": 0.0259,
-      "offset_s": -0.166,
-      "n_laps": 390,
+      "deg_s_per_lap": 0.027,
+      "deg_se": 0.0019,
+      "offset_s": -0.182,
+      "n_laps": 389,
       "n_stints": 15,
       "usable": "yes"
     },
     {
       "compound": "HARD",
       "deg_s_per_lap": 0.0159,
+      "deg_se": 0.0013,
       "offset_s": 0.0,
-      "n_laps": 462,
+      "n_laps": 460,
       "n_stints": 16,
       "usable": "yes"
     }
@@ -45,9 +50,9 @@
       "Stops": 2,
       "Mix": "M+H",
       "Plan": "M-M-H",
-      "PitLaps": "(17, 35)",
-      "Stints": "17/18/18",
-      "DeltaS": 19.163000000000004
+      "PitLaps": "(17, 34)",
+      "Stints": "17/17/19",
+      "DeltaS": 19.057499999999997
     }
   ],
   "undercut": {

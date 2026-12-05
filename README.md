@@ -23,12 +23,33 @@ Each run writes `reports/<race>/README.md`, with four charts, the fitted model t
 | Best plan, modelled | One stop, medium then hard, pitting around lap 24 |
 | Most common plan, actual | Medium then hard (11 of 19 drivers) |
 | Pit window | Any lap from 15 to 38 costs under 2 s against the optimum. Real medium-to-hard stops fell between laps 18 and 38 |
-| Tyre wear | Low: medium +0.026 s/lap, hard +0.016 s/lap. Medium about 0.17 s faster than hard on fresh tyres |
+| Tyre wear | Low: medium +0.027 ±0.002 s/lap, hard +0.016 ±0.001 s/lap. Medium about 0.18 s faster than hard on fresh tyres |
 | Pit stop cost | About 24.6 s under green flag |
 
 **What this means:** Monza was a low-wear, one-stop race. The flat pit window meant timing cost almost nothing, so teams could time the stop around traffic and track position rather than tyre life.
 
 **The McLaren pit-stop swap, seen in the data.** On lap 44, Piastri ran 3.7 s behind Norris. McLaren pitted Piastri first on lap 45 and Norris on lap 46, and a slow stop dropped Norris to 2.1 s *behind* his teammate. That is a 5.8 s swing in one stop exchange. The lap-by-lap positions then show the two cars swapping back on lap 49, when McLaren ordered Piastri to return the place. It is a good reminder that strategy models describe the time cost of a decision, while execution and team policy decide the outcome.
+
+## Does the model match reality? Seven 2025 races
+
+`python -m f1strategy.validate --year 2025` back-tests the model against what teams actually ran ([full table](reports/validation-2025.md)).
+
+| Race | Most common plan raced | Model's best plan | Match |
+|---|---|---|---|
+| Bahrain | Soft-Medium-Hard (two stops) | Two stops | Stops match |
+| Japan | Medium-Hard | One stop, Medium-Hard | Yes |
+| Spain | Soft-Medium-Soft-Soft | Two stops, Soft-Soft-Medium | No: see below |
+| Britain (wet) | Inter-Inter-Medium | Not modelled: 74% of laps on wet tyres | n/a |
+| Hungary | Medium-Hard | Two stops, Medium-Hard-Hard | No: see below |
+| Italy | Medium-Hard | One stop, Medium-Hard | Yes |
+| Abu Dhabi | Medium-Hard | One stop, Medium-Hard | Yes |
+
+**What the misses teach.** The two misses are the most useful rows, because both are things a pure tyre model cannot see:
+
+- **Spain:** a two-stop was the expected plan, but a late safety car let almost the whole field take a cheap extra stop for fresh softs. The model prices pit stops at their green-flag cost and doesn't plan for safety cars.
+- **Hungary:** the model's two-stop matched McLaren's own pre-race view, which was a two-stop baseline. Norris won on a one-stop by keeping track position at a circuit where overtaking is hard. The model optimises time, not position.
+
+In revenue terms, it's the difference between a pricing model and the market: the model gives the best price on paper, and events and competitor behaviour decide what actually happens.
 
 ## What it does
 
@@ -38,7 +59,7 @@ Each run writes `reports/<race>/README.md`, with four charts, the fitted model t
 | What does a pit stop cost? | In-lap + out-lap minus two typical laps, green-flag stops only | Median pit-lane loss (s) |
 | Did the undercut work? | Every stop made from within 3.5 s of the car ahead, scored once both cars have stopped | Time gained or lost per battle |
 | What was the optimal plan? | Enumerates every legal one-stop and two-stop plan using the fitted model | Best compound mix, pit laps and the cost of getting it wrong |
-| How sure are we? | Re-optimises with wear at 60% to 150% of the measured rate; compounds with too little data are flagged and left out | Whether the call survives model error |
+| How sure are we? | Every wear rate gets a **margin of error** (standard error). Tyres are only used if it is tight, under ±0.015 s/lap, and with enough laps. The plan is then re-checked with wear at 60% to 150% of the measured rate | Whether the call survives model error |
 
 ## Charts (Monza 2025)
 
@@ -63,7 +84,7 @@ Each run writes `reports/<race>/README.md`, with four charts, the fitted model t
 | Pit window: when the growing cost exceeds the fixed one | Pricing decision: when to move rate, open or close a channel |
 | Same-lap comparison removes fuel and track effects | Comparing against the comp set on the same stay date removes seasonality and events |
 | Undercut: act before your competitor does | Moving rate before the competitive set does |
-| "Too little data" flag on soft tyres | Not trusting a forecast built on a handful of bookings |
+| Margin of error on each wear rate | Not trusting a forecast built on a handful of bookings |
 
 The skills carry straight over: cleaning noisy operational data, fitting a model you can explain, optimising a decision, and being honest about what the data can't tell you.
 
@@ -84,6 +105,7 @@ f1strategy/
   simulate.py         one- and two-stop optimiser, sensitivity analysis
   plots.py            README-ready charts
   report.py           end-to-end report builder
+  validate.py         back-test the model against what teams actually ran
   synthetic.py        synthetic race with known ground truth (tests and demo)
 reports/              generated race reports
 tests/                pytest suite, runs offline
@@ -93,7 +115,9 @@ tests/                pytest suite, runs offline
 
 - Tyre wear is modelled as **linear** in tyre age. Real tyres can fall off a cliff late in a stint (visible for the medium at Monza after about 30 laps), so the optimiser can favour stints longer than a real team would run.
 - Because wear is linear, the **order of stints does not change total time** (medium then hard = hard then medium). Real teams also weigh track position, tyre warm-up and safety-car risk.
-- A compound needs at least **60 laps across 4 stints** to be used by the optimiser. Thinner data is reported but flagged.
+- A compound needs at least **60 laps across 4 stints**, and a wear-rate margin of error under ±0.015 s/lap, to be used by the optimiser. Wear is measured through pit stops (a car's pace change when its tyres reset, relative to the field), so races with few stops in dry conditions may not be modelled at all. Wet races are reported without a model.
+- Pace gaps between compounds can absorb conditions the model doesn't track, such as track temperature when a compound is mostly used early or late in the race.
+- The optimiser prices stops at their green-flag cost and ignores **safety cars** and **track position**, the two reasons behind the Spain and Hungary misses above.
 - A negative measured wear rate means wear was too small to detect; the optimiser treats it as zero.
 - Laps under safety car, VSC or yellow flags, plus lap 1, in- and out-laps, and laps slower than 107% of a driver's median, are excluded from the tyre model.
 - The undercut test uses a 3.5 s gap threshold, so battles just outside it are not scored. The Monza McLaren exchange began at 3.7 s and is described above rather than in the automatic table.
@@ -105,6 +129,6 @@ pip install --prefer-binary -e ".[dev]"
 pytest -q
 ```
 
-The 15 tests check that the model recovers known tyre parameters from synthetic races, including when the whole track speeds up. They also check that thin compounds are excluded, that the undercut logic is right on hand-built cases, and that the data loaders parse correctly. CI runs them on every push.
+The 16 tests check that the model recovers known tyre parameters from synthetic races, including when the whole track speeds up. They also check that thin compounds are excluded, that a wet race produces a report instead of crashing, that the undercut logic is right on hand-built cases, and that the data loaders parse correctly. CI runs them on every push.
 
 This project is unofficial and not associated with the Formula 1 companies.

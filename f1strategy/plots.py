@@ -76,9 +76,11 @@ def degradation_chart(clean: pd.DataFrame, models: dict[str, CompoundModel], met
         d, m, c = df[df["Compound"] == comp], models[comp], COMPOUND_COLORS[comp]
         g = d.groupby("TyreLife")["Rel"]
         med = g.median()[g.size() >= 3]  # skip tyre ages with too few laps to trust
+        if med.empty:
+            continue
         ax.scatter(d["TyreLife"], d["Rel"], s=9, color=c, alpha=0.18, linewidths=0)
         ax.plot(med.index, med.values, color=c, linewidth=2,
-                label=f"{comp.title()}: {m.deg_s_per_lap:+.3f} s/lap" + ("" if m.usable else " (too little data)"))
+                label=f"{comp.title()}: " + (f"{m.deg_s_per_lap:+.3f} s/lap" if m.usable else "too little data"))
         ax.text(med.index[-1] + 0.5, med.values[-1], comp.title(), color=INK, fontsize=9, va="center")
     ax.set_xlabel("Tyre age (laps)", color=MUTED, fontsize=9)
     ax.set_ylabel("Time vs start of stint, same-lap adjusted (s)", color=MUTED, fontsize=9)

@@ -1,0 +1,50 @@
+{
+  "meta": {
+    "year": 2025,
+    "event": "British Grand Prix",
+    "total_laps": 52,
+    "source": "TracingInsights (F1 timing data)"
+  },
+  "pit_loss_s": 23.15,
+  "modelled": false,
+  "wet_share": 0.736,
+  "models": [
+    {
+      "compound": "SOFT",
+      "deg_s_per_lap": NaN,
+      "deg_se": NaN,
+      "offset_s": NaN,
+      "n_laps": 24,
+      "n_stints": 3,
+      "usable": "no: too little running (under 60 laps / 4 stints)"
+    },
+    {
+      "compound": "MEDIUM",
+      "deg_s_per_lap": NaN,
+      "deg_se": NaN,
+      "offset_s": NaN,
+      "n_laps": 92,
+      "n_stints": 11,
+      "usable": "no: only dry compound with enough running"
+    },
+    {
+      "compound": "HARD",
+      "deg_s_per_lap": NaN,
+      "deg_se": NaN,
+      "offset_s": NaN,
+      "n_laps": 9,
+      "n_stints": 1,
+      "usable": "no: too little running (under 60 laps / 4 stints)"
+    }
+  ],
+  "best_plans": [],
+  "undercut": {
+    "attempts": 2,
+    "success_rate": 1.0,
+    "median_gain_s": 15.283,
+    "median_gain_by_delay": {
+      "1": 15.563,
+      "2": 15.002
+    }
+  }
+}
