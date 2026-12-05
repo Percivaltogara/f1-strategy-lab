@@ -60,12 +60,28 @@ def build_report(laps: pd.DataFrame, meta: dict, out_root: str | Path = "reports
         f"Most common plan actually raced: {raced.index[0]} ({raced.iloc[0]} drivers).",
         f"**Pit stop cost:** about {pit_loss:.1f} s under green flag, from {len(stops)} stops.",
     ]
-    if models:
-        worst = max(models.values(), key=lambda m: m.deg_s_per_lap)
-        findings.append(f"**Fastest-wearing compound:** {worst.compound.title()} at "
-                        f"{worst.deg_s_per_lap:.3f} s per lap of tyre age.")
+    best_one = plans[(plans["Stops"] == best["Stops"]) & (plans["Mix"] == best["Mix"])]
+    if best["Stops"] == 1:
+        laps_ok = sorted(p[0] for p in best_one.loc[best_one["DeltaS"] <= 2.0, "PitLaps"])
+        if laps_ok:
+            findings.append(f"**Pit window:** pitting anywhere from lap {laps_ok[0]} to {laps_ok[-1]} costs "
+                            "under 2 s against the optimum, so teams had freedom to time the stop around traffic.")
+    usable = [m for m in models.values() if m.usable]
+    if usable:
+        worst = max(usable, key=lambda m: m.deg_s_per_lap)
+        if worst.deg_s_per_lap <= 0.02:
+            findings.append("**Tyre wear:** too small to measure on any compound (all under 0.02 s per lap). "
+                            "This was a low-wear race, so pit timing cost little and track position mattered more.")
+        else:
+            findings.append(f"**Fastest-wearing compound:** {worst.compound.title()} at "
+                            f"{worst.deg_s_per_lap:.3f} s per lap of tyre age.")
+    thin = [m.compound.title() for m in models.values() if not m.usable]
+    if thin:
+        findings.append(f"**Not modelled:** {', '.join(thin)} had too little running "
+                        "to estimate reliably, so the optimiser does not use it.")
     if ucs.get("attempts"):
-        findings.append(f"**Undercut:** {ucs['attempts']} green-flag attempts, "
+        n = ucs['attempts']
+        findings.append(f"**Undercut:** {n} green-flag attempt{'s' if n != 1 else ''}, "
                         f"{ucs['success_rate']:.0%} succeeded, median gain {ucs['median_gain_s']:+.2f} s.")
     key = sens["BestStops"].astype(str) + sens["BestMix"]
     flip = sens[key != key[sens["DegScale"] == 1.0].iloc[0]]
@@ -83,8 +99,9 @@ def build_report(laps: pd.DataFrame, meta: dict, out_root: str | Path = "reports
         "## Strategies raced", "", "![Strategies](strategy.png)", "",
         "## Tyre degradation", "", "![Degradation](degradation.png)", "",
         md_table(models_table(models)), "",
-        "_deg_s_per_lap: seconds lost per lap of tyre age (fuel-corrected). "
-        "offset_s: raw pace vs the reference compound at tyre age 0._", "",
+        "_deg_s_per_lap: seconds lost per lap of tyre age, comparing cars on the same lap. "
+        "offset_s: raw pace vs the reference compound on fresh tyres (negative = faster). "
+        "Negative wear rates mean wear was too small to detect; the optimiser treats them as 0._", "",
         "## Pit window", "", "![Pit window](pit_window.png)", "",
         md_table(top.assign(DeltaS=top["DeltaS"].round(2))), "",
         "### What if the tyres wear faster or slower?", "", md_table(sens), "",

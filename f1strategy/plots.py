@@ -16,7 +16,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from .degradation import CompoundModel, fuel_correct  # noqa: E402
+from .degradation import CompoundModel, tyre_effect  # noqa: E402
 
 COMPOUND_COLORS = {"SOFT": "#D7263D", "MEDIUM": "#C99400", "HARD": "#4B5563",
                    "INTERMEDIATE": "#2E8B57", "WET": "#1F6FB2"}
@@ -68,11 +68,7 @@ def strategy_chart(laps: pd.DataFrame, meta: dict, path: Path) -> Path:
 
 
 def degradation_chart(clean: pd.DataFrame, models: dict[str, CompoundModel], meta: dict, path: Path) -> Path:
-    df = clean.copy()
-    df["T"] = fuel_correct(df, meta["total_laps"])
-    # Remove each stint's own level so all drivers share one axis: shows tyre effect only.
-    df["key"] = df["Driver"] + "#" + df["Stint"].astype(str)
-    df["Rel"] = df["T"] - df.groupby("key")["T"].transform("min")
+    df = tyre_effect(clean, models)
     fig, ax = plt.subplots(figsize=(10, 5.2), dpi=150)
     for comp in ("SOFT", "MEDIUM", "HARD"):
         if comp not in models:
@@ -82,13 +78,14 @@ def degradation_chart(clean: pd.DataFrame, models: dict[str, CompoundModel], met
         med = g.median()[g.size() >= 3]  # skip tyre ages with too few laps to trust
         ax.scatter(d["TyreLife"], d["Rel"], s=9, color=c, alpha=0.18, linewidths=0)
         ax.plot(med.index, med.values, color=c, linewidth=2,
-                label=f"{comp.title()}: +{m.deg_s_per_lap:.3f} s/lap")
+                label=f"{comp.title()}: {m.deg_s_per_lap:+.3f} s/lap" + ("" if m.usable else " (too little data)"))
         ax.text(med.index[-1] + 0.5, med.values[-1], comp.title(), color=INK, fontsize=9, va="center")
     ax.set_xlabel("Tyre age (laps)", color=MUTED, fontsize=9)
-    ax.set_ylabel("Fuel-corrected time vs stint best (s)", color=MUTED, fontsize=9)
-    ax.set_ylim(bottom=-0.2, top=np.nanpercentile(df["Rel"], 98) + 0.3)
+    ax.set_ylabel("Time vs start of stint, same-lap adjusted (s)", color=MUTED, fontsize=9)
+    ax.set_ylim(np.nanpercentile(df["Rel"], 2) - 0.3, np.nanpercentile(df["Rel"], 98) + 0.3)
+    ax.axhline(0, color=MUTED, linewidth=1)
     _style(ax, "How fast each compound wears out",
-           "Dots are individual laps; lines are the median at each tyre age. Legend shows the fitted rate.")
+           "Each lap compared with all cars on the same lap. Lines: median by tyre age. Legend: fitted wear rate.")
     ax.legend(frameon=False, fontsize=9, loc="upper left")
     fig.tight_layout()
     fig.savefig(path, facecolor="white")

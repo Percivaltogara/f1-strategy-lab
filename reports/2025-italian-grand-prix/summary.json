@@ -1,0 +1,61 @@
+{
+  "meta": {
+    "year": 2025,
+    "event": "Italian Grand Prix",
+    "total_laps": 53,
+    "source": "TracingInsights (F1 timing data)"
+  },
+  "pit_loss_s": 24.56,
+  "models": [
+    {
+      "compound": "SOFT",
+      "deg_s_per_lap": 0.0622,
+      "offset_s": -0.345,
+      "n_laps": 19,
+      "n_stints": 3,
+      "usable": "no (too little data)"
+    },
+    {
+      "compound": "MEDIUM",
+      "deg_s_per_lap": 0.0259,
+      "offset_s": -0.166,
+      "n_laps": 390,
+      "n_stints": 15,
+      "usable": "yes"
+    },
+    {
+      "compound": "HARD",
+      "deg_s_per_lap": 0.0159,
+      "offset_s": 0.0,
+      "n_laps": 462,
+      "n_stints": 16,
+      "usable": "yes"
+    }
+  ],
+  "best_plans": [
+    {
+      "Stops": 1,
+      "Mix": "M+H",
+      "Plan": "M-H",
+      "PitLaps": "(24,)",
+      "Stints": "24/29",
+      "DeltaS": 0.0
+    },
+    {
+      "Stops": 2,
+      "Mix": "M+H",
+      "Plan": "M-M-H",
+      "PitLaps": "(17, 35)",
+      "Stints": "17/18/18",
+      "DeltaS": 19.163000000000004
+    }
+  ],
+  "undercut": {
+    "attempts": 1,
+    "success_rate": 0.0,
+    "median_gain_s": -4.9,
+    "median_gain_by_delay": {
+      "2": -4.9
+    }
+  }
+}

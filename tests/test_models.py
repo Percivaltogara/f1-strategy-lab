@@ -129,3 +129,46 @@ def test_report_end_to_end(tmp_path, race):
         assert (out / f).exists(), f
     assert "Key findings" in (out / "README.md").read_text()
     assert np.isfinite(pd.read_json(out / "summary.json", typ="series")["pit_loss_s"])
+
+
+def test_thin_compound_flagged_and_excluded():
+    laps, meta = make_race(seed=11)
+    # Keep only a handful of soft laps: too little data to model.
+    soft_keys = laps[laps["Compound"] == "SOFT"].groupby(["Driver", "Stint"]).ngroups
+    assert soft_keys > 0
+    soft_drivers = laps.loc[laps["Compound"] == "SOFT", "Driver"].unique()
+    laps = laps[~((laps["Compound"] == "SOFT") & laps["Driver"].isin(soft_drivers[2:]))]
+    models = fit_degradation(representative_laps(laps))
+    assert not models["SOFT"].usable
+    plans = enumerate_plans(models, meta["total_laps"], pit_loss=22.0)
+    assert not plans["Plan"].str.contains("S").any()
+
+
+def test_negative_wear_treated_as_zero_for_planning():
+    m = CompoundModel("HARD", -0.02, 0.0, 100, 5)
+    assert m.deg_for_planning == 0.0
+
+
+def test_lap_effects_absorb_track_evolution():
+    """Track getting 0.05 s/lap faster for everyone must not show up as negative wear."""
+    laps, meta = make_race(seed=5)
+    laps = laps.copy()
+    laps["LapTimeS"] -= 0.05 * laps["LapNumber"]
+    models = fit_degradation(representative_laps(laps))
+    for comp, true in TRUE_DEG.items():
+        assert models[comp].deg_s_per_lap == pytest.approx(true, abs=0.012), comp
+
+
+def test_tracinginsights_normalize():
+    from f1strategy.tracinginsights import event_name, normalize_ti_laps
+    d = {
+        "drv": ["NOR"] * 3, "team": ["McLaren"] * 3, "lap": [1, 2, 3], "time": [87.4, 83.9, "None"],
+        "sesT": [3557.5, 3641.4, 3725.1], "stint": [1, 1, 2], "compound": ["MEDIUM", "MEDIUM", "HARD"],
+        "life": [1, 2, 1], "pos": [2, 1, 1], "pin": ["None", 3700.0, "None"], "pout": ["None", "None", 3712.0],
+        "status": ["1", "1", "12"],
+    }
+    df = normalize_ti_laps(d)
+    assert df["IsPitInLap"].tolist() == [False, True, False]
+    assert df["IsPitOutLap"].tolist() == [False, False, True]
+    assert np.isnan(df.loc[2, "LapTimeS"])
+    assert event_name("Monza") == "Italian Grand Prix"

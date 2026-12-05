@@ -27,12 +27,14 @@ from .degradation import CompoundModel
 
 def _stint_cost(m: CompoundModel, n: int, deg_scale: float = 1.0) -> float:
     offset = 0.0 if math.isnan(m.offset_s) else m.offset_s
-    return n * offset + m.deg_s_per_lap * deg_scale * n * (n + 1) / 2
+    return n * offset + m.deg_for_planning * deg_scale * n * (n + 1) / 2
 
 
 def enumerate_plans(models: dict[str, CompoundModel], total_laps: int, pit_loss: float,
                     min_stint: int = 8, deg_scale: float = 1.0) -> pd.DataFrame:
-    comps = [c for c in ("SOFT", "MEDIUM", "HARD") if c in models]
+    comps = [c for c in ("SOFT", "MEDIUM", "HARD") if c in models and models[c].usable]
+    if len(comps) < 2:
+        raise ValueError("Need at least two compounds with enough data to plan a legal strategy.")
     rows = []
     for c1, c2 in itertools.product(comps, repeat=2):
         if c1 == c2:

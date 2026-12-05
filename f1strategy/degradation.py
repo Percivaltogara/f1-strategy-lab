@@ -1,18 +1,25 @@
 """Tyre degradation model.
 
-Lap time on a given compound is modelled as
+Each representative lap time is explained as
 
-    fuel_corrected_time = stint_base + deg_rate[compound] * tyre_age
+    lap_time = driver_pace + lap_effect + compound_offset + deg_rate[compound] * tyre_age
 
-1. **Fuel correction.** A car gets faster as it burns fuel. Each lap of fuel
-   still on board costs roughly ``FUEL_S_PER_LAP`` seconds, so we subtract
-   ``FUEL_S_PER_LAP * laps_remaining`` to put every lap on an equal footing.
-2. **Within-stint demeaning.** Subtracting each stint's own mean removes
-   driver and car pace, so the slope estimate is not polluted by "Verstappen is
-   fast" and only measures how quickly *the tyre* falls away.
-3. **Compound offset.** For drivers who ran two compounds, the gap between
-   their stint baselines (at tyre age 0) gives the raw pace of one compound
-   relative to another. The median across drivers is reported.
+* ``driver_pace``      one number per driver: car and driver speed
+* ``lap_effect``       one number per lap, shared by every car on track: fuel burn,
+                       track rubbering in, wind, temperature. Comparing cars on the
+                       *same lap* removes all of these without having to guess a fuel effect.
+* ``compound_offset``  raw pace of a fresh tyre relative to the reference compound
+* ``deg_rate``         seconds lost per lap of tyre age, per compound
+
+Fitted by ordinary least squares with one round of outlier removal (laps more
+than 3.5 robust standard deviations from the fit are dropped and the model refit).
+
+Two safeguards keep the optimiser honest on real data:
+
+* A compound with too little data (``MIN_LAPS`` laps or ``MIN_STINTS`` stints)
+  is reported but flagged ``usable=False`` and left out of the optimiser.
+* A negative wear rate is physically implausible (it means wear was too small
+  to detect); it is reported as measured but used as 0 by the optimiser.
 """
 
 from __future__ import annotations
@@ -22,67 +29,97 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-FUEL_S_PER_LAP = 0.03  # typical public estimate: ~0.03 s per lap of fuel on board
+MIN_LAPS = 60
+MIN_STINTS = 4
+REFERENCE_ORDER = ("HARD", "MEDIUM", "SOFT")
 
 
 @dataclass
 class CompoundModel:
     compound: str
-    deg_s_per_lap: float   # seconds lost per lap of tyre age
+    deg_s_per_lap: float   # measured seconds lost per lap of tyre age
     offset_s: float        # raw pace vs the reference compound at tyre age 0 (negative = faster)
     n_laps: int
     n_stints: int
-    r2: float
+    usable: bool = True    # enough data to feed the optimiser
+
+    @property
+    def deg_for_planning(self) -> float:
+        return max(self.deg_s_per_lap, 0.0)
 
 
-def fuel_correct(laps: pd.DataFrame, total_laps: int, fuel_s_per_lap: float = FUEL_S_PER_LAP) -> pd.Series:
-    return laps["LapTimeS"] - fuel_s_per_lap * (total_laps - laps["LapNumber"])
+def _design(df: pd.DataFrame, compounds: list[str], ref: str):
+    cols, names = [], []
+    for d in sorted(df["Driver"].unique()):
+        cols.append((df["Driver"] == d).astype(float).to_numpy()); names.append(("driver", d))
+    laps = sorted(df["LapNumber"].unique())
+    for lap in laps[1:]:
+        cols.append((df["LapNumber"] == lap).astype(float).to_numpy()); names.append(("lap", lap))
+    for c in compounds:
+        if c != ref:
+            cols.append((df["Compound"] == c).astype(float).to_numpy()); names.append(("offset", c))
+        cols.append(((df["Compound"] == c) * df["TyreLife"]).astype(float).to_numpy()); names.append(("deg", c))
+    return np.column_stack(cols), names
 
 
-def fit_degradation(clean: pd.DataFrame, total_laps: int, min_stint_laps: int = 5) -> dict[str, CompoundModel]:
-    """Fit a degradation rate and pace offset for every dry compound used."""
+def _solve(df, compounds, ref):
+    X, names = _design(df, compounds, ref)
+    beta, *_ = np.linalg.lstsq(X, df["LapTimeS"].to_numpy(), rcond=None)
+    return beta, names, df["LapTimeS"].to_numpy() - X @ beta
+
+
+def fit_degradation(clean: pd.DataFrame, total_laps: int | None = None,
+                    min_stint_laps: int = 5) -> dict[str, CompoundModel]:
+    """Fit wear rate and pace offset for every dry compound used.
+
+    ``total_laps`` is accepted for backwards compatibility; lap effects make it unnecessary.
+    """
     df = clean.copy()
-    df["T"] = fuel_correct(df, total_laps)
     df["key"] = df["Driver"] + "#" + df["Stint"].astype(str)
-    sizes = df.groupby("key")["T"].transform("size")
-    df = df[sizes >= min_stint_laps]
+    df = df[df.groupby("key")["LapTimeS"].transform("size") >= min_stint_laps]
+    compounds = [c for c in REFERENCE_ORDER if c in set(df["Compound"])]
+    if not compounds:
+        return {}
+    # Reference = the compound with the most laps, preferring HARD on ties.
+    counts = df["Compound"].value_counts()
+    ref = max(compounds, key=lambda c: (counts[c], c == "HARD"))
 
-    slopes: dict[str, float] = {}
-    stats: dict[str, tuple[int, int, float]] = {}
-    for comp, d in df.groupby("Compound"):
-        x = d["TyreLife"] - d.groupby("key")["TyreLife"].transform("mean")
-        y = d["T"] - d.groupby("key")["T"].transform("mean")
-        denom = float((x ** 2).sum())
-        if denom == 0:
-            continue
-        b = float((x * y).sum() / denom)
-        resid = y - b * x
-        ss_tot = float((y ** 2).sum())
-        r2 = 1 - float((resid ** 2).sum()) / ss_tot if ss_tot > 0 else 0.0
-        slopes[comp] = b
-        stats[comp] = (len(d), d["key"].nunique(), r2)
+    beta, names, resid = _solve(df, compounds, ref)
+    mad = np.median(np.abs(resid - np.median(resid))) * 1.4826
+    keep = np.abs(resid) <= 3.5 * mad if mad > 0 else np.ones(len(df), bool)
+    df = df[keep]
+    beta, names, _ = _solve(df, compounds, ref)
+    coef = dict(zip(names, beta))
 
-    # Baseline of each stint at tyre age 0, using the fitted compound slope.
-    df = df[df["Compound"].isin(slopes)]
-    df["base"] = df["T"] - df["Compound"].map(slopes) * df["TyreLife"]
-    bases = df.groupby(["Driver", "Compound"])["base"].mean().unstack()
-
-    ref = "HARD" if "HARD" in slopes else max(stats, key=lambda c: stats[c][0])
-    offsets = {}
-    for comp in slopes:
-        if comp == ref:
-            offsets[comp] = 0.0
-            continue
-        diff = (bases[comp] - bases[ref]).dropna() if comp in bases and ref in bases else pd.Series(dtype=float)
-        offsets[comp] = float(diff.median()) if len(diff) else float("nan")
-
-    return {
-        c: CompoundModel(c, round(slopes[c], 4), round(offsets[c], 3), *stats[c][:2], round(stats[c][2], 3))
-        for c in slopes
-    }
+    out = {}
+    for c in compounds:
+        d = df[df["Compound"] == c]
+        n_laps, n_stints = len(d), d["key"].nunique()
+        out[c] = CompoundModel(
+            compound=c,
+            deg_s_per_lap=round(float(coef[("deg", c)]), 4),
+            offset_s=round(0.0 if c == ref else float(coef[("offset", c)]), 3),
+            n_laps=int(n_laps),
+            n_stints=int(n_stints),
+            usable=bool(n_laps >= MIN_LAPS and n_stints >= MIN_STINTS),
+        )
+    return out
 
 
 def models_table(models: dict[str, CompoundModel]) -> pd.DataFrame:
     order = {"SOFT": 0, "MEDIUM": 1, "HARD": 2}
     rows = sorted(models.values(), key=lambda m: order.get(m.compound, 9))
-    return pd.DataFrame([m.__dict__ for m in rows])
+    return pd.DataFrame([{**m.__dict__, "usable": "yes" if m.usable else "no (too little data)"} for m in rows])
+
+
+def tyre_effect(clean: pd.DataFrame, models: dict[str, CompoundModel]) -> pd.DataFrame:
+    """Each lap's time minus its driver's and lap's shared effects, for plotting wear.
+
+    Computed as: lap time - same-lap median of all cars - driver's median residual.
+    A simple, model-free view of the same idea, so the chart does not just redraw the fit.
+    """
+    df = clean[clean["Compound"].isin(models)].copy()
+    df["Rel"] = df["LapTimeS"] - df.groupby("LapNumber")["LapTimeS"].transform("median")
+    df["Rel"] -= df.groupby("Driver")["Rel"].transform("median")
+    df["Rel"] -= df.groupby(["Driver", "Stint"])["Rel"].transform(lambda s: s.iloc[:3].median())
+    return df
