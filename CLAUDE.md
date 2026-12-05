@@ -2,7 +2,7 @@
 
 Purpose: a public portfolio project for Percy (Revenue Analyst) showing data cleaning, modelling, optimisation and clear communication. Audience: hiring managers in hotel revenue management, so keep the README readable for non-F1 people and keep the revenue-management parallel.
 
-- Python 3.10+, pandas/numpy/matplotlib, FastF1 for data. Package lives in `f1strategy/`.
+- Python 3.9+ (Percy runs macOS system Python 3.9), pandas/numpy/matplotlib, FastF1 for data. Package lives in `f1strategy/`.
 - All lap data flows through the standard frame defined in `f1strategy/data.py` (`COLUMNS`).
 - Tests must run offline: use `f1strategy.synthetic.make_race`, never network calls. Run `pytest -q` before committing.
 - `python -m f1strategy --demo` regenerates the README example charts; copy them into `docs/img/`.

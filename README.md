@@ -6,6 +6,8 @@
 > Race strategy and hotel revenue management solve the same problem: **pay a known cost now to stop a cost that grows every day you wait.**
 
 ```bash
+python3 -m venv .venv && source .venv/bin/activate   # Python 3.9+
+pip install --upgrade pip
 pip install -e .
 python -m f1strategy --year 2025 --gp Monza      # real race via FastF1
 python -m f1strategy --demo                      # synthetic race, no internet needed
