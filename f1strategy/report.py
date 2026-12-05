@@ -225,7 +225,7 @@ def build_prerace_report(practice: pd.DataFrame, meta: dict, cal, pit_loss: floa
     ]
     (out / "README.md").write_text("\n".join(md))
     (out / "summary.json").write_text(json.dumps({
-        "meta": meta, "pit_loss_s": round(pit_loss, 2),
+        "meta": meta, "pit_loss_s": round(pit_loss, 2), "practice_weight": weight,
         "calibration": {"shift_s_per_lap": round(cal.shift, 4), "races": cal.races},
         "models": table.to_dict(orient="records"),
         "best_plans": top.astype({"PitLaps": str}).to_dict(orient="records"),
@@ -283,4 +283,15 @@ def build_quali_report(pred: pd.DataFrame, prac: pd.DataFrame, hist: pd.DataFram
         md += ["_This circuit has no section data, so history uses every sector equally._", ""]
     (out / "README.md").write_text("\n".join(md))
     (out / "prediction.json").write_text(pred.reset_index().to_json(orient="records", indent=2))
+    # Everything the app needs to re-weight practice vs history without downloading again.
+    (out / "quali_summary.json").write_text(json.dumps({
+        "meta": meta,
+        "teams": pred["Team"].to_dict(),
+        "practice_gaps": prac[sectors].astype(float).where(prac[sectors].notna(), None).to_dict(orient="index")
+        if len(prac) else {},
+        "history_gaps": hist[sectors].astype(float).to_dict(orient="index"),
+        "fastest_s": {k: float(v) for k, v in pred.attrs.get("fastest", {}).items()},
+        "profile": profile.reset_index().to_dict(orient="records") if profile is not None else None,
+        "similar": similar.to_dict(orient="records") if similar is not None else None,
+    }, indent=2, default=str))
     return out

@@ -58,48 +58,27 @@ def main(argv=None):
 
 
 def _pre_race(a, p):
-    from .practice import calibrate, load_practice, race_setup
-    from .report import build_prerace_report
-    from .tracinginsights import event_name, event_round
+    from .app_data import NotReady, run_prerace
 
-    event = event_name(a.gp, a.year)
-    practice = load_practice(a.year, event)
-    if practice.empty:
-        p.error(f"no practice data published yet for {event} {a.year}")
-    setup = race_setup(a.year, event, a.laps)
-    if not setup["total_laps"]:
-        p.error("race distance unknown (no race here last year): pass --laps")
     print("Calibrating on this season's completed races (first run downloads them)...")
-    cal = calibrate(a.year, before_round=event_round(a.year, event), exclude=event)
-    meta = {"year": a.year, "event": event, "total_laps": setup["total_laps"],
-            "source": "TracingInsights (F1 timing data)", "pit_loss_source": setup["pit_loss_source"]}
-    out = build_prerace_report(practice, meta, cal, setup["pit_loss_s"], a.out)
+    try:
+        out = run_prerace(a.year, a.gp, a.out, a.laps)
+    except NotReady as e:
+        p.error(str(e))
     print(f"Prediction written to {out}/README.md")
 
 
 def _quali(a, p):
-    from .quali import (circuit_profile, history_gaps, load_sector_session, practice_gaps, predict,
-                        season_history, similar_sectors, weekend_push_sessions)
-    from .report import build_quali_report
-    from .tracinginsights import event_name, event_round
+    from .app_data import NotReady, run_quali
+    from .quali import load_sector_session
+    from .tracinginsights import event_name
 
-    event = event_name(a.gp, a.year)
-    sessions = weekend_push_sessions(a.year, event)
-    if not sessions:
-        p.error(f"no practice data published yet for {event} {a.year}")
-    rnd = event_round(a.year, event)
-    last = sessions[-1]  # drivers in the latest session are the ones who will qualify
-    drivers = last.dropna(subset=["Team"]).groupby("Driver")["Team"].first()
     print("Building this season's qualifying history (first run downloads it)...")
-    history = season_history(a.year, before_round=rnd)
-    profile = circuit_profile(a.year, event)
-    prac, fastest = practice_gaps(sessions)
-    hist = history_gaps(history, profile, rnd or 99, drivers)
-    pred = predict(prac, hist, fastest).assign(Team=drivers)
-    similar = similar_sectors(history, profile) if profile is not None else None
-    meta = {"year": a.year, "event": event, "source": "TracingInsights (F1 timing data)"}
-    out = build_quali_report(pred, prac, hist, profile, similar, meta, a.out)
-    if len(load_sector_session(a.year, event, "Qualifying")):
+    try:
+        out = run_quali(a.year, a.gp, a.out)
+    except NotReady as e:
+        p.error(str(e))
+    if len(load_sector_session(a.year, event_name(a.gp, a.year), "Qualifying")):
         print("Note: qualifying has already been run, so this is a hindsight check, not a prediction.")
     print(f"Prediction written to {out}/README.md")
 

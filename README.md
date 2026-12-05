@@ -14,6 +14,17 @@ python -m f1strategy --year 2025 --gp Monza
 
 Each run writes `reports/<race>/README.md`, with four charts, the fitted model tables and auto-generated key findings. See the full [2025 Italian Grand Prix report](reports/2025-italian-grand-prix/README.md).
 
+### Interactive app
+
+```bash
+pip install --prefer-binary -e ".[app]"
+streamlit run streamlit_app.py
+```
+
+Pick a season and Grand Prix in the sidebar. Four tabs follow the project's four questions: **Race review** (what happened), **Pre-race strategy** (the predicted plan, with what-if sliders for tyre wear and pit stop cost that re-run the optimiser live), **Qualifying** (the predicted order sector by sector, with a slider for how much to trust this weekend's practice), and **Model accuracy** (every back-test, misses included). Reports already in `reports/` open instantly; any other race is built on request and cached in `.app-cache/`. A synthetic demo race works offline.
+
+**Free hosting.** On [Streamlit Community Cloud](https://streamlit.io/cloud), sign in with GitHub, choose this repository and `streamlit_app.py`, and deploy; `requirements.txt` installs everything. The app sleeps after about 12 hours without visitors, and the first visit after that takes a short while to wake it.
+
 ---
 
 ## Headline results: 2025 Italian Grand Prix (Monza)
@@ -167,6 +178,8 @@ f1strategy/
   practice.py         pre-race prediction: practice long runs, calibration, blend
   quali.py            qualifying estimator: push laps, sector layout profiles, similar-sector history
   validate.py         back-test the model (and pre-race predictions) against what teams ran
+  app.py              Streamlit app (run with: streamlit run streamlit_app.py)
+  app_data.py         the app's data layer: saved reports, what-if re-runs, on-demand builds
   synthetic.py        synthetic race with known ground truth (tests and demo)
 reports/              generated race reports
 tests/                pytest suite, runs offline

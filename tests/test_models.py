@@ -372,3 +372,43 @@ def test_predict_blends_and_orders():
 def test_quali_score_perfect_order():
     s = Q.score(["A", "B", "C", "D"], ["A", "B", "C", "D"])
     assert s["PoleRight"] and s["MeanPosError"] == 0 and s["RankCorr"] == pytest.approx(1.0)
+
+
+# ---------------------------------------------------------------- app data layer
+
+from f1strategy import app_data as A  # noqa: E402
+
+
+def test_app_what_if_reruns_optimiser_from_saved_report(tmp_path, practice):
+    cal = Calibration(shift=PRACTICE_FUEL, season_wear={"SOFT": 0.09, "MEDIUM": 0.055, "HARD": 0.03},
+                      season_offset={"SOFT": -0.6, "MEDIUM": -0.3, "HARD": 0.0}, races=["a"])
+    meta = {"year": "", "event": "Demo Grand Prix (synthetic data)", "total_laps": 53, "source": "synthetic"}
+    out = build_prerace_report(practice, meta, cal, 22.0, tmp_path)
+    summary = A.load_json(out, "summary.json")
+    models = A.prerace_models(summary)
+    assert models["MEDIUM"].deg_s_per_lap == pytest.approx(0.055)
+    _, top, window = A.what_if(models, 53, 22.0)
+    assert top.iloc[0]["Plan"] == summary["best_plans"][0]["Plan"]  # same answer as the saved report
+    assert window is None or window[0] <= top.iloc[0]["PitLaps"][0] <= window[1]
+    _, fast_wear, _ = A.what_if(models, 53, 22.0, deg_scale=3.0)
+    assert fast_wear.iloc[0]["Stops"] == 2  # much faster wear makes two stops pay
+    assert "![" not in A.report_markdown(out)  # images are drawn by the app, not the markdown
+
+
+def test_app_requali_weights_practice_against_history():
+    summary = {
+        "teams": {"AAA": "T1", "BBB": "T2"},
+        "practice_gaps": {"AAA": {"S1": 0.0, "S2": 0.0, "S3": 0.0}, "BBB": {"S1": 0.3, "S2": 0.3, "S3": 0.3}},
+        "history_gaps": {"AAA": {"S1": 0.5, "S2": 0.5, "S3": 0.5}, "BBB": {"S1": 0.0, "S2": 0.0, "S3": 0.0}},
+        "fastest_s": {"S1": 30.0, "S2": 30.0, "S3": 30.0},
+    }
+    assert list(A.requali(summary, 1.0).index) == ["AAA", "BBB"]  # practice only
+    assert list(A.requali(summary, 0.0).index) == ["BBB", "AAA"]  # history only
+    assert A.requali(summary, 0.5)["Team"].to_dict() == {"BBB": "T2", "AAA": "T1"}
+
+
+def test_app_module_imports():
+    pytest.importorskip("streamlit")
+    import f1strategy.app as app
+
+    assert callable(app.main)

@@ -7,6 +7,7 @@
     "pit_loss_source": "2025 Abu Dhabi Grand Prix"
   },
   "pit_loss_s": 21.41,
+  "practice_weight": 0.0,
   "calibration": {
     "shift_s_per_lap": -0.0294,
     "races": [

@@ -222,6 +222,7 @@ def predict(prac: pd.DataFrame, hist: pd.DataFrame, fastest: pd.Series, weight: 
     df["GapS"] -= df["GapS"].min()
     df = df.sort_values("GapS")
     df["Pos"] = range(1, len(df) + 1)
+    df.attrs["fastest"] = {k: float(fastest[k]) for k in SECTORS}
     return df
 
 
