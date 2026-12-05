@@ -8,7 +8,7 @@
 ```bash
 python3 -m venv .venv && source .venv/bin/activate   # Python 3.9+
 pip install --upgrade pip
-pip install -e .
+pip install --prefer-binary -e .   # use ready-made packages, no compiling
 python -m f1strategy --year 2025 --gp Monza      # real race via FastF1
 python -m f1strategy --demo                      # synthetic race, no internet needed
 ```
@@ -84,7 +84,7 @@ tests/             pytest suite, runs offline against synthetic data
 ## Running the tests
 
 ```bash
-pip install -e ".[dev]"
+pip install --prefer-binary -e ".[dev]"
 pytest -q
 ```
 
