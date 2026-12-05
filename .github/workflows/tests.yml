@@ -4,13 +4,16 @@ jobs:
   test:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         python-version: ["3.9", "3.12"]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      # uv provides Python 3.9 even where the runner image no longer ships it
+      - uses: astral-sh/setup-uv@v6
         with:
           python-version: ${{ matrix.python-version }}
-      - run: pip install -e ".[dev]"
+          activate-environment: true
+      - run: uv pip install -e ".[dev]"
       - run: pytest -q
       - run: python -m f1strategy --demo --out /tmp/reports
