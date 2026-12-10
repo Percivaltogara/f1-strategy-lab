@@ -1,0 +1,112 @@
+{
+  "meta": {
+    "year": 2026,
+    "event": "Abu Dhabi Grand Prix",
+    "total_laps": 58,
+    "source": "TracingInsights (F1 timing data)",
+    "pit_loss_source": "2025 Abu Dhabi Grand Prix"
+  },
+  "pit_loss_s": 21.41,
+  "practice_weight": 0.0,
+  "calibration": {
+    "shift_s_per_lap": -0.0294,
+    "races": [
+      "2026 Australian Grand Prix",
+      "2026 Austrian Grand Prix",
+      "2026 Azerbaijan Grand Prix",
+      "2026 Bahrain Grand Prix",
+      "2026 Barcelona Grand Prix",
+      "2026 Belgian Grand Prix",
+      "2026 British Grand Prix",
+      "2026 Canadian Grand Prix",
+      "2026 Chinese Grand Prix",
+      "2026 Dutch Grand Prix",
+      "2026 Hungarian Grand Prix",
+      "2026 Italian Grand Prix",
+      "2026 Japanese Grand Prix",
+      "2026 Mexico City Grand Prix",
+      "2026 Miami Grand Prix",
+      "2026 Monaco Grand Prix",
+      "2026 Qatar Grand Prix",
+      "2026 Singapore Grand Prix",
+      "2026 United States Grand Prix"
+    ]
+  },
+  "models": [
+    {
+      "compound": "SOFT",
+      "long_runs": 17,
+      "long_run_laps": 152,
+      "practice_wear": 0.041,
+      "practice_se": 0.01,
+      "season_wear": 0.049,
+      "predicted_wear": 0.049,
+      "pace_vs_hard_s": 0.1,
+      "source": "season median"
+    },
+    {
+      "compound": "MEDIUM",
+      "long_runs": 10,
+      "long_run_laps": 75,
+      "practice_wear": 0.067,
+      "practice_se": 0.018,
+      "season_wear": 0.064,
+      "predicted_wear": 0.064,
+      "pace_vs_hard_s": -0.21,
+      "source": "season median"
+    },
+    {
+      "compound": "HARD",
+      "long_runs": 2,
+      "long_run_laps": 18,
+      "practice_wear": NaN,
+      "practice_se": NaN,
+      "season_wear": 0.046,
+      "predicted_wear": 0.046,
+      "pace_vs_hard_s": 0.0,
+      "source": "season median (too few long runs)"
+    }
+  ],
+  "best_plans": [
+    {
+      "Stops": 1,
+      "Mix": "M+H",
+      "Plan": "M-H",
+      "PitLaps": "(26,)",
+      "Stints": "26/32",
+      "DeltaS": 0.0
+    },
+    {
+      "Stops": 1,
+      "Mix": "S+H",
+      "Plan": "S-H",
+      "PitLaps": "(27,)",
+      "Stints": "27/31",
+      "DeltaS": 2.7334000000000103
+    },
+    {
+      "Stops": 1,
+      "Mix": "S+M",
+      "Plan": "S-M",
+      "PitLaps": "(30,)",
+      "Stints": "30/28",
+      "DeltaS": 4.481200000000008
+    },
+    {
+      "Stops": 2,
+      "Mix": "M+H",
+      "Plan": "M-M-H",
+      "PitLaps": "(18, 37)",
+      "Stints": "18/19/21",
+      "DeltaS": 6.006300000000003
+    },
+    {
+      "Stops": 2,
+      "Mix": "S+M",
+      "Plan": "S-M-M",
+      "PitLaps": "(19, 38)",
+      "Stints": "19/19/20",
+      "DeltaS": 8.643000000000008
+    }
+  ]
+}
